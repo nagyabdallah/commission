@@ -1,7 +1,7 @@
 import {
   buildModel, normalizeData, emptyData, simulate, nextTier,
   monthKey, monthAdd, monthLabel, monthShort, fmtDate, todayISO, addDaysISO,
-  daysInMonth, round2, defaultSettings, DEFAULT_LADDER, AR_MONTHS,
+  daysInMonth, round2, defaultSettings, DEFAULT_LADDER, AR_MONTHS, payoutDateFor,
 } from './logic.js';
 
 /* ---------- التخزين ---------- */
@@ -58,7 +58,7 @@ function viewMonth(m) {
   const p = target > 0 ? mo.sales / target : 0;
   const nt = nextTier(mo.sales, target, m.settings.ladder);
   const isNow = k === monthKey(todayISO());
-  const nextPay = monthLabel(monthAdd(k, 1));
+  const payOn = payoutDateFor(k, m.settings.payDay);
 
   let hint = '';
   if (mo.rate === 0) {
@@ -130,7 +130,7 @@ function viewMonth(m) {
       <span class="strong">إجمالي الشهر</span>
       <span class="big">${egp(mo.total)}</span>
     </div>
-    <div class="muted small">عمولة السيشنات بتتقبض يوم ٥ ${nextPay}.</div>
+    <div class="muted small">عمولة الشهر ده كلها (بيع + سيشنات) بتتقبض في ${fmtDate(payOn)}، والتاريخ زي ما هو حتى لو وقع يوم إجازة.</div>
   </section>
 
   <h2 class="section-title">العقود اللي اتباعت</h2>
@@ -215,7 +215,7 @@ function contractCard(c) {
       <span>العمولة الكلية</span><span class="strong">${egp(c.total)}</span>
     </div>
     <div class="row between small">
-      <span>مع البيع (40%)</span><span>${egp(c.sale)}</span>
+      <span>على البيع (40%)</span><span>${egp(c.sale)}</span>
     </div>
     <div class="row between small">
       <span>على السيشنات (60%)</span><span>${egp(c.pool)} · ${egp(round2(c.perSession))} للسيشن</span>
@@ -256,7 +256,7 @@ function viewPayouts(m) {
     return `
     <section class="card payout-group">
       <div class="row between">
-        <div class="strong">القبض في ${monthLabel(g)}</div>
+        <div class="strong">القبض في ${fmtDate(lines[0].paidOn)}</div>
         <div class="small muted">${left > 0 ? `فاضل ${egp(left)}` : 'اتقبض ✓'}</div>
       </div>
       ${lines.map((p) => `
@@ -264,7 +264,7 @@ function viewPayouts(m) {
           <button class="check ${p.received ? 'on' : ''}" data-act="toggle-received" data-key="${p.key}" aria-label="استلمت">${p.received ? '✓' : ''}</button>
           <div class="grow">
             <div class="strong">${esc(p.client)}</div>
-            <div class="muted small">${p.label} · ${fmtDate(p.paidOn)}</div>
+            <div class="muted small">${p.label}</div>
           </div>
           <div class="strong">${egp(p.amount)}</div>
         </div>`).join('')}
@@ -288,7 +288,7 @@ function viewPayouts(m) {
   </section>
   <div class="muted small pad">علّم على «✓» أول ما تستلم المبلغ.</div>
   ${body}
-  <div class="foot-note">عمولة البيع بتتقبض مع البيع، وعمولة السيشنات يوم ٥ من الشهر اللي بعد السيشنات.</div>`;
+  <div class="foot-note">كل عمولة شهر (البيع والسيشنات) بتتقبض يوم ${data.settings.payDay} من الشهر اللي بعده، والتاريخ زي ما هو لو وقع في ويك إند أو إجازة.</div>`;
 }
 
 /* ---------- تبويب المحاكي ---------- */
@@ -575,6 +575,12 @@ function settingsSheet() {
         <input type="number" inputmode="decimal" step="any" min="0" value="${st.target}" data-set="target">
       </label>
 
+      <label class="field">
+        <span>يوم القبض في الشهر اللي بعده</span>
+        <input type="number" inputmode="numeric" min="1" max="31" step="1" value="${st.payDay}" data-set="payDay">
+      </label>
+      <div class="muted small">عمولة الشهر كله بتتقبض يوم ${st.payDay} من الشهر اللي بعده. لو اليوم وقع في ويك إند أو إجازة، التاريخ بيفضل زي ما هو.</div>
+
       <div class="field">
         <span>أسعار الباكدجات (قبل الضريبة)</span>
         <div class="row gap">
@@ -614,6 +620,12 @@ function settingsSheet() {
   bind('[data-set="target"]', (e) => {
     const v = Number(e.target.value);
     if (v > 0) { data.settings.target = round2(v); save(); }
+  });
+  bind('[data-set="payDay"]', (e) => {
+    const v = Number(e.target.value);
+    if (!isFinite(v) || v < 1 || v > 31) return;
+    data.settings.payDay = Math.round(v);
+    save(); render();
   });
   bind('[data-price]', (e) => {
     const v = Number(e.target.value);

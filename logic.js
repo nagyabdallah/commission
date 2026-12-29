@@ -16,13 +16,14 @@ export const DEFAULT_TARGET = 22500;
 export const DEFAULT_PRICES = { '16': 4386, '24': 5877, '36': 7456 };
 export const SALE_SHARE = 0.4;   // 40% مع البيع
 export const SESSIONS_SHARE = 0.6; // 60% على السيشنات
-export const PAY_DAY = 5;        // السيشنات بتتقبض يوم 5 من الشهر اللي بعده
+export const DEFAULT_PAY_DAY = 25; // كل عمولة الشهر بتتقبض يوم 25 من الشهر اللي بعده (قابل للتغيير من الإعدادات)
 
 export function defaultSettings() {
   return {
     target: DEFAULT_TARGET,
     prices: { ...DEFAULT_PRICES },
     ladder: DEFAULT_LADDER.map((t) => ({ ...t })),
+    payDay: DEFAULT_PAY_DAY,
   };
 }
 
@@ -81,8 +82,18 @@ export function monthShort(key) {
   return AR_MONTHS[m - 1] || String(key);
 }
 
-export function payoutDateFor(monthK) {
-  return `${monthAdd(monthK, 1)}-${String(PAY_DAY).padStart(2, '0')}`;
+// يوم القبض ثابت زي ما هو: لو وقع في ويك إند أو إجازة بنعرضه زي ما هو، من غير ترحيل.
+export function normalizePayDay(v) {
+  const n = Math.round(Number(v));
+  if (!isFinite(n)) return DEFAULT_PAY_DAY;
+  return Math.min(31, Math.max(1, n));
+}
+
+// تاريخ قبض عمولة شهر معيّن: يوم القبض من الشهر اللي بعده
+export function payoutDateFor(monthK, payDay = DEFAULT_PAY_DAY) {
+  const next = monthAdd(monthK, 1);
+  const day = Math.min(normalizePayDay(payDay), daysInMonth(next));
+  return `${next}-${String(day).padStart(2, '0')}`;
 }
 
 export function todayISO(now = new Date()) {
@@ -158,6 +169,7 @@ export function normalizeData(raw) {
       target: Number(s.target) > 0 ? round2(Number(s.target)) : DEFAULT_TARGET,
       prices,
       ladder,
+      payDay: normalizePayDay(s.payDay),
     },
     contracts,
     received,
@@ -182,7 +194,7 @@ export function salesByMonth(contracts) {
   return out;
 }
 
-export function computeContract(c, rate) {
+export function computeContract(c, rate, payDay = DEFAULT_PAY_DAY) {
   const sessions = Number(c.sessions || 0);
   const value = Number(c.value || 0);
   const total = round2(value * Number(rate || 0) / 100);
@@ -199,7 +211,7 @@ export function computeContract(c, rate) {
     month: k,
     count: counts[k],
     amount: round2(perSession * counts[k]),
-    payoutDate: payoutDateFor(k),
+    payoutDate: payoutDateFor(k, payDay),
   }));
 
   const done = (c.sessionDates || []).length;
@@ -227,7 +239,7 @@ export function buildModel(data) {
     const rate = rateByMonth[saleMonth] != null
       ? rateByMonth[saleMonth]
       : rateFor(0, d.settings.target, d.settings.ladder);
-    return { ...computeContract(c, rate), saleMonth };
+    return { ...computeContract(c, rate, d.settings.payDay), saleMonth };
   });
 
   const monthSet = new Set(Object.keys(sales));
@@ -272,7 +284,7 @@ export function buildModel(data) {
     if (c.sale > 0) {
       payouts.push({
         key: `sale:${c.id}`, kind: 'sale', contractId: c.id, client: c.client,
-        month: c.saleMonth, amount: c.sale, paidOn: c.saleDate,
+        month: c.saleMonth, amount: c.sale, paidOn: payoutDateFor(c.saleMonth, d.settings.payDay),
         label: 'عمولة البيع (40%)', received: !!d.received[`sale:${c.id}`],
       });
     }
@@ -288,9 +300,11 @@ export function buildModel(data) {
   }
   payouts.sort((a, b) => (a.paidOn < b.paidOn ? -1 : a.paidOn > b.paidOn ? 1 : 0));
 
+  // القبض بيتجمع بالشهر اللي الفلوس بتوصل فيه فعلاً (مش شهر البيع/السيشنات)
   const payoutGroups = {};
   for (const p of payouts) {
     const g = monthKey(p.paidOn);
+    p.payoutMonth = g;
     (payoutGroups[g] = payoutGroups[g] || []).push(p);
   }
 
