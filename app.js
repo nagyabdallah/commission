@@ -370,7 +370,7 @@ function simResults(res) {
 /* ---------- الشرائح (sheets) ---------- */
 function renderSheet(html) {
   if (html == null) { sheetRoot.innerHTML = ''; document.body.classList.remove('locked'); return; }
-  sheetRoot.innerHTML = `<div class="sheet-bg" data-act="close-sheet"><div class="sheet" role="dialog" aria-modal="true">${html}</div></div>`;
+  sheetRoot.innerHTML = `<div class="sheet-bg"><div class="sheet" role="dialog" aria-modal="true">${html}</div></div>`;
   document.body.classList.add('locked');
 }
 function closeSheet() { renderSheet(null); }
@@ -688,6 +688,12 @@ function render() {
   else if (ui.tab === 'payouts') app.innerHTML = viewPayouts(model);
   else app.innerHTML = viewSim();
 }
+
+/* القفل بالضغط على الخلفية (بره الشريحة) بس — مش أي لمسة جوه الفورم */
+document.addEventListener('click', (e) => {
+  const el = e.target;
+  if (el && el.classList && el.classList.contains('sheet-bg')) closeSheet();
+});
 
 document.addEventListener('click', (e) => {
   const t = e.target.closest('[data-act]');
