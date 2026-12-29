@@ -1,5 +1,5 @@
 import {
-  buildModel, normalizeData, emptyData, simulate, nextTier,
+  buildModel, normalizeData, emptyData, simulate, nextTier, collapsePayoutsByClient,
   monthKey, monthAdd, monthLabel, monthShort, fmtDate, todayISO, addDaysISO,
   daysInMonth, round2, defaultSettings, DEFAULT_LADDER, AR_MONTHS, payoutDateFor,
 } from './logic.js';
@@ -34,6 +34,21 @@ function esc(s) {
 }
 function num(n) { return `<span class="num">${money(n)}</span>`; }
 function egp(n) { return `<span class="num">${money(n)}</span> ج.م`; }
+// تفصيلة سطر القبض: لو العميل ليه بيع وسيشنات، بنقسم المبلغ بينهم جوه نفس السطر
+function splitText(r) {
+  const bits = [];
+  if (r.sale > 0 && r.sess > 0) {
+    bits.push(`بيع ${egp(r.sale)}`);
+    bits.push(`${r.count} سيشن ${egp(r.sess)}`);
+  } else if (r.sale > 0) {
+    bits.push('عمولة البيع (40%)');
+  } else if (r.sess > 0) {
+    bits.push(`${r.count} سيشن${r.month ? ` في ${monthShort(r.month)}` : ''}`);
+  }
+  const parts = bits.map((b) => `<span class="pbit">${b}</span>`);
+  if (!r.received && r.due > 0 && r.due < r.amount) parts.push(`<span class="pbit">فاضل ${egp(r.due)}</span>`);
+  return parts.join('<span class="psep">·</span>');
+}
 function pctText(p) { return `${Math.round(p * 100)}%`; }
 function uid() { return 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
 
@@ -251,22 +266,23 @@ function viewPayouts(m) {
 
   const body = ordered.length ? ordered.map((g) => {
     const lines = m.payoutGroups[g];
-    const sum = round2(lines.reduce((s, p) => s + p.amount, 0));
-    const left = round2(lines.filter((p) => !p.received).reduce((s, p) => s + p.amount, 0));
+    const rows = collapsePayoutsByClient(lines);
+    const sum = round2(rows.reduce((s, r) => s + r.amount, 0));
+    const left = round2(rows.reduce((s, r) => s + r.due, 0));
     return `
     <section class="card payout-group">
       <div class="row between">
         <div class="strong">القبض في ${fmtDate(lines[0].paidOn)}</div>
-        <div class="small muted">${left > 0 ? `فاضل ${egp(left)}` : 'اتقبض ✓'}</div>
+        <div class="small muted phead">${left > 0 ? `فاضل ${egp(left)}` : 'اتقبض ✓'}</div>
       </div>
-      ${lines.map((p) => `
-        <div class="row between line payout-line ${p.received ? 'received' : ''}">
-          <button class="check ${p.received ? 'on' : ''}" data-act="toggle-received" data-key="${p.key}" aria-label="استلمت">${p.received ? '✓' : ''}</button>
-          <div class="grow">
-            <div class="strong">${esc(p.client)}</div>
-            <div class="muted small">${p.label}</div>
+      ${rows.map((r) => `
+        <div class="payout-line ${r.received ? 'received' : ''}">
+          <div class="row between">
+            <button class="check ${r.received ? 'on' : ''}" data-act="toggle-received" data-keys="${esc(r.keys.join('|'))}" aria-label="استلمت">${r.received ? '✓' : ''}</button>
+            <div class="grow strong">${esc(r.client)}</div>
+            <div class="strong pamount">${egp(r.amount)}</div>
           </div>
-          <div class="strong">${egp(p.amount)}</div>
+          <div class="muted small pdetail">${splitText(r)}</div>
         </div>`).join('')}
       <div class="row between small muted"><span>إجمالي المجموعة</span><span>${egp(sum)}</span></div>
     </section>`;
@@ -767,8 +783,12 @@ document.addEventListener('click', (e) => {
   }
 
   if (act === 'toggle-received') {
-    const key = t.dataset.key;
-    if (data.received[key]) delete data.received[key]; else data.received[key] = true;
+    const keys = t.dataset.keys ? t.dataset.keys.split('|').filter(Boolean) : [t.dataset.key].filter(Boolean);
+    if (!keys.length) return;
+    const allOn = keys.every((k) => data.received[k]);
+    for (const k of keys) {
+      if (allOn) delete data.received[k]; else data.received[k] = true;
+    }
     save(); render(); return;
   }
 

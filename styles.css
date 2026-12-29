@@ -170,6 +170,12 @@ main#view{
 .payout-group .check.on{background:var(--good);border-color:var(--good)}
 .payout-line.received{opacity:.55}
 .payout-line.received .strong{text-decoration:line-through}
+.payout-group .phead{white-space:nowrap;margin-inline-start:8px}
+.payout-line{padding:8px 0;border-top:1px solid var(--line)}
+.payout-line .pamount{flex:none;white-space:nowrap;margin-inline-start:8px}
+.payout-line .pdetail{padding-inline-start:36px;line-height:1.7;margin-top:2px}
+.payout-line .pbit{white-space:nowrap;display:inline-block}
+.payout-line .psep{color:var(--muted);margin:0 4px;opacity:.7}
 .pad{padding:0 4px 4px}
 
 /* المحاكي */

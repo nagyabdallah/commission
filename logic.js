@@ -325,6 +325,36 @@ export function buildModel(data) {
   };
 }
 
+// بنود القبض اللي بتوصل في نفس الشهر بتتجمع لكل عميل في سطر واحد:
+// عمولة البيع + عمولة السيشنات مع بعض، والمفاتيح الأصلية بتفضل زي ما هي في التخزين.
+export function collapsePayoutsByClient(lines) {
+  const order = [];
+  const byClient = new Map();
+  for (const p of lines || []) {
+    const name = String(p.client || '').trim() || 'بدون اسم';
+    let row = byClient.get(name);
+    if (!row) {
+      row = { client: name, keys: [], sale: 0, sess: 0, count: 0, amount: 0, due: 0, month: '', received: true };
+      byClient.set(name, row);
+      order.push(name);
+    }
+    row.keys.push(p.key);
+    row.amount = round2(row.amount + Number(p.amount || 0));
+    if (p.kind === 'sale') {
+      row.sale = round2(row.sale + Number(p.amount || 0));
+    } else {
+      row.sess = round2(row.sess + Number(p.amount || 0));
+      row.count += Number(p.count || 0);
+      if (!row.month) row.month = p.month || '';
+    }
+    if (!p.received) {
+      row.received = false;
+      row.due = round2(row.due + Number(p.amount || 0));
+    }
+  }
+  return order.map((k) => byClient.get(k));
+}
+
 // المحاكي: مبيعات متوقعة + عقود، والتارجت مدخل تاني مستقل
 export function simulate({ expectedSales, target, ladder = DEFAULT_LADDER, rows = [] }) {
   const rate = rateFor(expectedSales, target, ladder);
