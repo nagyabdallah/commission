@@ -70,7 +70,7 @@ function toast(msg) {
 /* ---------- تبويب الشهر ---------- */
 function viewMonth(m) {
   const k = ui.month;
-  const mo = m.months[k] || { month: k, sales: 0, rate: 0, saleCommission: 0, sessionCommission: 0, total: 0, sold: [], sessions: [] };
+  const mo = m.months[k] || { month: k, sales: 0, basis: 0, appSales: 0, rateSource: 'app', figureValue: 0, rate: 0, saleCommission: 0, sessionCommission: 0, total: 0, sold: [], sessions: [] };
   const target = m.settings.target;
   const p = target > 0 ? mo.sales / target : 0;
   const nt = nextTier(mo.sales, target, m.settings.ladder);
@@ -738,7 +738,7 @@ function backEntrySheet(id) {
       <button class="icon-btn" data-act="close-sheet" aria-label="اقفل">✕</button>
     </div>
     <form id="back-form" class="sheet-body">
-      <div class="muted small">${esc(c.client)} · ${c.done} من ${c.sessions} سيشن مسجلة.</div>
+      <div class="muted small">${esc(c.client)} · ${c.sessionDates.length} من ${c.sessions} سيشن مسجلة.</div>
       <div class="row gap">
         <label class="field grow">
           <span>الشهر</span>
