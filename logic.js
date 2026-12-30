@@ -165,6 +165,7 @@ export function normalizeData(raw) {
 
   return {
     v: 1,
+    monthFigures: normalizeFigures(d.monthFigures),
     settings: {
       target: Number(s.target) > 0 ? round2(Number(s.target)) : DEFAULT_TARGET,
       prices,
@@ -182,6 +183,44 @@ export function normalizeData(raw) {
 }
 
 export function emptyData() { return normalizeData({}); }
+
+// أرقام الشهور اللي المستخدم بيحددها بنفسه: يا إما إجمالي مبيعات الشهر، يا إما النسبة على طول.
+// key: 'YYYY-MM' → { mode: 'sales' | 'rate', value: number }
+export function normalizeFigures(raw) {
+  const out = {};
+  if (raw && typeof raw === 'object') {
+    for (const [k, v] of Object.entries(raw)) {
+      const key = String(k);
+      if (!/^\d{4}-\d{2}$/.test(key)) continue;
+      if (!v || typeof v !== 'object') continue;
+      const value = Number(v.value);
+      if (!isFinite(value) || value < 0) continue;
+      out[key] = { mode: v.mode === 'rate' ? 'rate' : 'sales', value: round2(value) };
+    }
+  }
+  return out;
+}
+
+// نسبة شهر معيّن من فين جت: من عقود التطبيق، أو من رقم إجمالي كتبه المستخدم، أو نسبة حددها هو.
+export function monthRateFor(data, month) {
+  const d = data && typeof data === 'object' ? data : {};
+  const st = d.settings && typeof d.settings === 'object' ? d.settings : {};
+  const target = Number(st.target) > 0 ? Number(st.target) : DEFAULT_TARGET;
+  const ladder = Array.isArray(st.ladder) && st.ladder.length ? st.ladder : DEFAULT_LADDER;
+  const contracts = Array.isArray(d.contracts) ? d.contracts : [];
+  const appSales = round2(contracts
+    .filter((c) => c && monthKey(c.saleDate) === month)
+    .reduce((s, c) => s + Number(c.value || 0), 0));
+  const fig = d.monthFigures && typeof d.monthFigures === 'object' ? d.monthFigures[month] : null;
+  if (fig && fig.mode === 'rate') {
+    return { rate: round2(Number(fig.value) || 0), source: 'rate', value: round2(Number(fig.value) || 0), appSales, basis: appSales };
+  }
+  if (fig && fig.mode === 'sales') {
+    const total = round2(Number(fig.value) || 0);
+    return { rate: rateFor(total, target, ladder), source: 'sales', value: total, appSales, basis: total };
+  }
+  return { rate: rateFor(appSales, target, ladder), source: 'app', value: appSales, appSales, basis: appSales };
+}
 
 // مجموع مبيعات كل شهر (قيمة العقود اللي اتباعت فيه)
 export function salesByMonth(contracts) {
@@ -231,26 +270,44 @@ export function computeContract(c, rate, payDay = DEFAULT_PAY_DAY) {
 export function buildModel(data) {
   const d = normalizeData(data);
   const sales = salesByMonth(d.contracts);
-  const rateByMonth = {};
-  for (const k of Object.keys(sales)) rateByMonth[k] = rateFor(sales[k], d.settings.target, d.settings.ladder);
 
+  // الشهور اللي ليها نسبة: اللي فيها عقود + اللي المستخدم حددلها رقم بنفسه
+  const monthInfo = {};
+  const monthKeys = new Set([...Object.keys(sales), ...Object.keys(d.monthFigures)]);
+  for (const k of monthKeys) monthInfo[k] = monthRateFor(d, k);
+
+  const rateByMonth = {};
+  const basisByMonth = {};
+  for (const k of monthKeys) {
+    rateByMonth[k] = monthInfo[k].rate;
+    basisByMonth[k] = monthInfo[k].basis;
+  }
+
+  // نسبة كل عقد من شهر البيع: عقد اتباع في نوفمبر بيفضل على نسبة نوفمبر حتى لو السيشنات اتعملت في ديسمبر
   const contracts = d.contracts.map((c) => {
     const saleMonth = monthKey(c.saleDate);
-    const rate = rateByMonth[saleMonth] != null
-      ? rateByMonth[saleMonth]
-      : rateFor(0, d.settings.target, d.settings.ladder);
-    return { ...computeContract(c, rate, d.settings.payDay), saleMonth };
+    const mi = monthInfo[saleMonth] || monthRateFor(d, saleMonth);
+    return {
+      ...computeContract(c, mi.rate, d.settings.payDay),
+      saleMonth,
+      rateFrom: { source: mi.source, value: mi.value, appSales: mi.appSales, basis: mi.basis },
+    };
   });
 
-  const monthSet = new Set(Object.keys(sales));
+  const monthSet = new Set(monthKeys);
   for (const c of contracts) for (const m of c.months) monthSet.add(m.month);
 
   const months = {};
   for (const k of monthSet) {
+    const mi = monthInfo[k] || monthRateFor(d, k);
     months[k] = {
       month: k,
-      sales: sales[k] || 0,
-      rate: rateByMonth[k] != null ? rateByMonth[k] : 0,
+      sales: mi.basis,
+      basis: mi.basis,
+      appSales: mi.appSales,
+      rateSource: mi.source,
+      figureValue: mi.value,
+      rate: mi.rate,
       saleCommission: 0,
       sessionCommission: 0,
       total: 0,
@@ -294,6 +351,7 @@ export function buildModel(data) {
       payouts.push({
         key, kind: 'sess', contractId: c.id, client: c.client, month: m.month,
         amount: m.amount, paidOn: m.payoutDate, count: m.count,
+        rate: c.rate, saleMonth: c.saleMonth,
         label: `${m.count} سيشن في ${monthShort(m.month)}`, received: !!d.received[key],
       });
     }
@@ -315,6 +373,7 @@ export function buildModel(data) {
     data: d,
     settings: d.settings,
     salesByMonth: sales,
+    basisByMonth,
     rateByMonth,
     contracts,
     months,
@@ -334,7 +393,7 @@ export function collapsePayoutsByClient(lines) {
     const name = String(p.client || '').trim() || 'بدون اسم';
     let row = byClient.get(name);
     if (!row) {
-      row = { client: name, keys: [], sale: 0, sess: 0, count: 0, amount: 0, due: 0, month: '', received: true };
+      row = { client: name, keys: [], sale: 0, sess: 0, count: 0, amount: 0, due: 0, month: '', received: true, rates: [] };
       byClient.set(name, row);
       order.push(name);
     }
@@ -346,13 +405,21 @@ export function collapsePayoutsByClient(lines) {
       row.sess = round2(row.sess + Number(p.amount || 0));
       row.count += Number(p.count || 0);
       if (!row.month) row.month = p.month || '';
+      if (p.rate != null && p.saleMonth) row.rates.push({ rate: Number(p.rate), month: p.saleMonth });
     }
     if (!p.received) {
       row.received = false;
       row.due = round2(row.due + Number(p.amount || 0));
     }
   }
-  return order.map((k) => byClient.get(k));
+  return order.map((k) => {
+    const row = byClient.get(k);
+    // لو كل سيشنات السطر بنفس نسبة شهر البيع، بنوضح النسبة في السطر
+    const uniq = new Set(row.rates.map((r) => `${r.month}|${r.rate}`));
+    row.rateText = uniq.size === 1 ? `نسبة ${monthShort(row.rates[0].month)} ${row.rates[0].rate}%` : '';
+    delete row.rates;
+    return row;
+  });
 }
 
 // المحاكي: مبيعات متوقعة + عقود، والتارجت مدخل تاني مستقل

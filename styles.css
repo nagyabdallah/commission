@@ -185,6 +185,36 @@ main#view{
   font-size:13.5px;line-height:1.6;
 }
 
+/* أساس النسبة ورقم الشهر */
+.hero-tag{
+  display:inline-block;margin-inline-start:6px;
+  background:rgba(255,255,255,.22);border-radius:999px;padding:1px 8px;
+  font-size:11px;font-weight:700;vertical-align:middle;
+}
+.basis-card{padding:12px 14px}
+.basis-card .small{margin-top:3px;line-height:1.6}
+.rate-src{margin-top:4px;line-height:1.55}
+.rate-warn{
+  margin-top:6px;background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;
+  border-radius:10px;padding:7px 9px;line-height:1.6;
+}
+.rate-warn .linkbtn{color:#9a3412;text-decoration:underline;padding:0 2px}
+.rate-info{background:#f8f9fc;border-radius:12px;padding:10px 12px}
+.rate-big{font-size:14px;font-weight:700}
+.rate-big strong{font-size:17px;color:var(--accent)}
+.rate-big.zero strong{color:var(--danger)}
+.rate-info .small{margin-top:3px;line-height:1.6}
+.figedit{margin-top:8px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:10px 12px}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:#eef0f6;border-radius:12px;padding:4px;margin-bottom:6px}
+.segbtn{
+  border:0;background:transparent;border-radius:9px;padding:9px 6px;
+  font-family:inherit;font-size:13px;font-weight:700;color:var(--muted);cursor:pointer;
+}
+.segbtn.on{background:#fff;color:var(--accent);box-shadow:0 1px 3px rgba(15,23,42,.12)}
+.fig-preview{font-size:12.5px;line-height:1.6;color:var(--ink);background:var(--accent-soft);border-radius:10px;padding:7px 10px;margin:2px 0 4px}
+.figedit .row.gap{margin-top:6px}
+.mrow .mname em{display:block;font-style:normal;font-size:11px;color:var(--muted);font-weight:500}
+
 /* حقول */
 .field{display:flex;flex-direction:column;gap:5px;margin:10px 0;min-width:0}
 .field>span{font-size:13px;color:var(--muted);font-weight:600}

@@ -1,4 +1,4 @@
-const CACHE = 'commission-v4';
+const CACHE = 'commission-v5';
 const ASSETS = [
   './',
   './index.html',

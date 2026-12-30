@@ -2,6 +2,7 @@ import {
   buildModel, normalizeData, emptyData, simulate, nextTier, collapsePayoutsByClient,
   monthKey, monthAdd, monthLabel, monthShort, fmtDate, todayISO, addDaysISO,
   daysInMonth, round2, defaultSettings, DEFAULT_LADDER, AR_MONTHS, payoutDateFor,
+  monthRateFor, rateFor, computeContract,
 } from './logic.js';
 
 /* ---------- التخزين ---------- */
@@ -45,6 +46,7 @@ function splitText(r) {
   } else if (r.sess > 0) {
     bits.push(`${r.count} سيشن${r.month ? ` في ${monthShort(r.month)}` : ''}`);
   }
+  if (r.rateText && r.sess > 0) bits.push(r.rateText);
   const parts = bits.map((b) => `<span class="pbit">${b}</span>`);
   if (!r.received && r.due > 0 && r.due < r.amount) parts.push(`<span class="pbit">فاضل ${egp(r.due)}</span>`);
   return parts.join('<span class="psep">·</span>');
@@ -76,7 +78,9 @@ function viewMonth(m) {
   const payOn = payoutDateFor(k, m.settings.payDay);
 
   let hint = '';
-  if (mo.rate === 0) {
+  if (mo.rateSource === 'rate') {
+    hint = `النسبة محددة يدويًا (${mo.rate}%)، ومش محسوبة من المبيعات.`;
+  } else if (mo.rate === 0) {
     hint = nt
       ? `ناقصك ${egp(nt.salesNeeded)} عشان توصل ${pctText(nt.at)} وتفتح نسبة ${nt.rate}%`
       : '';
@@ -119,7 +123,7 @@ function viewMonth(m) {
   </section>
 
   <section class="hero">
-    <div class="hero-label">مبيعات الشهر</div>
+    <div class="hero-label">مبيعات الشهر${mo.rateSource === 'sales' ? ' <span class="hero-tag">رقم انت كتبته</span>' : ''}</div>
     <div class="hero-value num">${money(mo.sales)}<span class="hero-cur">ج.م</span></div>
     <div class="bar"><i style="width:${Math.min(100, Math.max(0, p * 100))}%"></i></div>
     <div class="hero-foot">
@@ -128,6 +132,8 @@ function viewMonth(m) {
     </div>
     <div class="hero-hint">${hint}</div>
   </section>
+
+  ${basisCard(mo)}
 
   <section class="grid2">
     <div class="mini">
@@ -157,6 +163,34 @@ function viewMonth(m) {
   <button class="primary wide" data-act="new-contract">+ عقد جديد</button>
   ${installBanner()}
   <div class="foot-note">كل الأرقام محفوظة على جهازك بس.</div>`;
+}
+
+// كارت «أساس النسبة»: من فين جت نسبة الشهر
+function basisCard(mo) {
+  const k = mo.month;
+  const btn = `<button class="ghost small" data-act="month-figure" data-month="${k}">${mo.rateSource === 'app' ? 'حدد رقم الشهر' : 'تعديل'}</button>`;
+  let body = '';
+  if (mo.rateSource === 'sales') {
+    body = `
+      <div class="small">إجمالي مبيعات الشهر اللي انت كتبته: <strong>${egp(mo.basis)}</strong> → النسبة <strong>${mo.rate}%</strong>.</div>
+      <div class="small muted">عقود التطبيق في الشهر: ${egp(mo.appSales)}${mo.appSales > mo.basis ? ' — أكبر من الرقم اللي كتبته، راجع الرقم.' : ''}</div>`;
+  } else if (mo.rateSource === 'rate') {
+    body = `
+      <div class="small">انت حددت النسبة على طول: <strong>${mo.rate}%</strong>.</div>
+      <div class="small muted">مش محسوبة من المبيعات، وعقود التطبيق في الشهر: ${egp(mo.appSales)}.</div>`;
+  } else {
+    body = `
+      <div class="small">النسبة محسوبة من عقود التطبيق: <strong>${egp(mo.appSales)}</strong>.</div>
+      <div class="small muted">لو مبيعات الشهر مش كلها متسجلة هنا (عقود قديمة)، حدد رقم الشهر بنفسك.</div>`;
+  }
+  return `
+  <section class="card basis-card">
+    <div class="row between">
+      <div class="strong small">أساس نسبة ${monthShort(k)}</div>
+      ${btn}
+    </div>
+    ${body}
+  </section>`;
 }
 
 function installBanner() {
@@ -191,7 +225,7 @@ function viewContracts(m) {
     <button class="primary small" data-act="new-contract">+ عقد</button>
   </section>
   ${cards}
-  <div class="foot-note">نسبة كل عقد بتتحدد من مبيعات الشهر اللي اتباع فيه، وبتفضل ثابتة عليه.</div>`;
+  <div class="foot-note">نسبة كل عقد بتتحدد من شهر البيع (من مبيعات الشهر أو من رقم حددته انت)، وبتفضل ثابتة عليه حتى لو السيشنات اتعملت في شهر تاني.</div>`;
 }
 
 function contractCard(c) {
@@ -199,7 +233,7 @@ function contractCard(c) {
   const donePct = c.sessions > 0 ? Math.min(100, (c.done / c.sessions) * 100) : 0;
   const monthsRows = c.months.length ? c.months.map((mm) => `
     <div class="mrow">
-      <span class="mname">${monthShort(mm.month)} ${mm.month.slice(0, 4)}</span>
+      <span class="mname">${monthShort(mm.month)} ${mm.month.slice(0, 4)}<em>يتقبض ${fmtDate(mm.payoutDate).replace(/ \d{4}$/, '')}</em></span>
       <span class="mcount">${mm.count} سيشن</span>
       <span class="mamount">${egp(mm.amount)}</span>
       <span class="mbtns">
@@ -209,6 +243,15 @@ function contractCard(c) {
     </div>`).join('') : `<div class="empty">مفيش سيشنات لسه.</div>`;
 
   const delLabel = ui.pendingDelete === c.id ? 'متأكد؟' : 'حذف';
+  const rf = c.rateFrom || { source: 'app', value: 0, appSales: 0 };
+  const rateSrc = rf.source === 'sales'
+    ? `من إجمالي ${egp(rf.value)} كتبته لشهر ${monthShort(c.saleMonth)}`
+    : rf.source === 'rate'
+      ? `انت حددتها لشهر ${monthShort(c.saleMonth)}`
+      : `من عقود ${monthShort(c.saleMonth)} في التطبيق (${egp(rf.appSales)})`;
+  const rateLine = c.rate > 0
+    ? `<div class="rate-src small muted">نسبة ${monthLabel(c.saleMonth)}: <strong>${c.rate}%</strong> · ${rateSrc}</div>`
+    : `<div class="rate-warn small">نسبة ${monthLabel(c.saleMonth)} لسه مش محددة، فالعمولة صفر. <button class="linkbtn small" data-act="month-figure" data-month="${c.saleMonth}">حدد رقم الشهر</button></div>`;
 
   return `
   <section class="card contract ${c.complete ? 'done' : ''}">
@@ -219,6 +262,7 @@ function contractCard(c) {
       </div>
       <div class="rate-badge ${c.rate ? 'on' : ''}">${c.rate}%</div>
     </div>
+    ${rateLine}
 
     <div class="bar slim"><i style="width:${donePct}%"></i></div>
     <div class="row between small muted">
@@ -235,6 +279,7 @@ function contractCard(c) {
     <div class="row between small">
       <span>على السيشنات (60%)</span><span>${egp(c.pool)} · ${egp(round2(c.perSession))} للسيشن</span>
     </div>
+    <div class="muted small">سيشنات العقد بتتحسب بنسبة شهر البيع (${monthShort(c.saleMonth)} ${c.rate}%) حتى لو اتعملت في شهر تاني، وبتتقبض مع الشهر اللي اتعملت فيه.</div>
 
     ${c.expiry ? `<div class="muted small">ينتهي ${fmtDate(c.expiry)}</div>` : ''}
     ${c.note ? `<div class="note small">${esc(c.note)}</div>` : ''}
@@ -304,7 +349,7 @@ function viewPayouts(m) {
   </section>
   <div class="muted small pad">علّم على «✓» أول ما تستلم المبلغ.</div>
   ${body}
-  <div class="foot-note">كل عمولة شهر (البيع والسيشنات) بتتقبض يوم ${data.settings.payDay} من الشهر اللي بعده، والتاريخ زي ما هو لو وقع في ويك إند أو إجازة.</div>`;
+  <div class="foot-note">كل عمولة شهر (البيع والسيشنات) بتتقبض يوم ${data.settings.payDay} من الشهر اللي بعده. سيشنات العقد اللي اتعملت في شهر تاني بتتحسب بنسبة شهر البيع، وبتدخل قبض الشهر اللي اتعملت فيه.</div>`;
 }
 
 /* ---------- تبويب المحاكي ---------- */
@@ -391,6 +436,112 @@ function renderSheet(html) {
 }
 function closeSheet() { renderSheet(null); }
 
+/* ---------- رقم الشهر (أساس النسبة) ---------- */
+// نص الحقل والمعاينة حسب الوضع المختار: إجمالي مبيعات، ولا نسبة على طول
+function figTexts(month, mode, value) {
+  const raw = String(value == null ? '' : value).trim();
+  const n = raw === '' ? NaN : Number(raw);
+  if (mode === 'rate') {
+    const v = isFinite(n) && n >= 0 ? round2(n) : null;
+    return {
+      label: `نسبة شهر ${monthLabel(month)} %`,
+      preview: v == null
+        ? 'اكتب النسبة اللي هتتطبق على عقود الشهر (مثال: 35).'
+        : `هتتطبق نسبة ${v}% على كل عقود ${monthLabel(month)}.`,
+    };
+  }
+  const v = isFinite(n) && n > 0 ? round2(n) : null;
+  const rate = v == null ? 0 : rateFor(v, data.settings.target, data.settings.ladder);
+  return {
+    label: `إجمالي مبيعات ${monthLabel(month)} (ج.م)`,
+    preview: v == null
+      ? 'اكتب إجمالي مبيعات الشهر (كل الفلوس اللي دخلت الشهر ده).'
+      : `النسبة اللي هتتطبق: ${rate}% (من تارجت ${money(data.settings.target)})`,
+  };
+}
+
+function figureEditorHTML(month) {
+  const fig = data.monthFigures[month];
+  const mode = fig ? fig.mode : 'sales';
+  const shown = fig ? fig.value : '';
+  return `
+    <div class="figedit" data-fig-month="${month}">
+      <div class="seg">
+        <button type="button" class="segbtn ${mode === 'sales' ? 'on' : ''}" data-fig="mode" data-mode="sales">إجمالي مبيعات الشهر</button>
+        <button type="button" class="segbtn ${mode === 'rate' ? 'on' : ''}" data-fig="mode" data-mode="rate">النسبة على طول</button>
+      </div>
+      <label class="field">
+        <span data-fig="label"></span>
+        <input type="number" inputmode="decimal" step="any" min="0" data-fig="value" value="${shown}">
+      </label>
+      <div class="fig-preview" data-fig="preview"></div>
+      <div class="row gap">
+        <button type="button" class="primary small" data-fig="save">احفظ الرقم</button>
+        ${fig ? '<button type="button" class="ghost small" data-fig="clear">امسح وارجع لعقود التطبيق</button>' : ''}
+      </div>
+    </div>`;
+}
+
+// يربط محرر رقم الشهر بأي مكان في الصفحة. onSaved لو موجود، مش بيقفل الشريحة.
+function bindFigureEditor(root, month, onSaved) {
+  const box = root.querySelector(`[data-fig-month="${month}"]`);
+  if (!box) return;
+  let mode = (data.monthFigures[month] && data.monthFigures[month].mode) || 'sales';
+  const label = box.querySelector('[data-fig="label"]');
+  const input = box.querySelector('[data-fig="value"]');
+  const prev = box.querySelector('[data-fig="preview"]');
+  const paint = () => {
+    const t = figTexts(month, mode, input.value);
+    label.textContent = t.label;
+    prev.textContent = t.preview;
+    box.querySelectorAll('[data-fig="mode"]').forEach((b) => b.classList.toggle('on', b.dataset.mode === mode));
+  };
+  box.querySelectorAll('[data-fig="mode"]').forEach((b) => b.addEventListener('click', () => {
+    mode = b.dataset.mode;
+    if (mode === 'sales' && String(input.value).trim() === '') {
+      const fig = data.monthFigures[month];
+      input.value = fig ? fig.value : '';
+    }
+    paint();
+  }));
+  input.addEventListener('input', paint);
+  box.querySelector('[data-fig="save"]').addEventListener('click', () => {
+    const raw = String(input.value).trim();
+    const n = Number(raw);
+    if (raw === '' || !isFinite(n) || n < 0) return toast(mode === 'rate' ? 'اكتب النسبة' : 'اكتب إجمالي مبيعات الشهر');
+    if (mode === 'rate' && n > 100) return toast('النسبة لازم تكون 100% أو أقل');
+    data.monthFigures[month] = { mode, value: round2(n) };
+    save();
+    toast(`اتحفظ رقم ${monthShort(month)}`);
+    if (onSaved) onSaved();
+    else { closeSheet(); render(); }
+  });
+  const clr = box.querySelector('[data-fig="clear"]');
+  if (clr) clr.addEventListener('click', () => {
+    delete data.monthFigures[month];
+    save();
+    toast(`رجعت أحسب ${monthShort(month)} من عقود التطبيق`);
+    if (onSaved) onSaved();
+    else { closeSheet(); render(); }
+  });
+  paint();
+}
+
+function monthFigureSheet(month) {
+  const mi = monthRateFor(data, month);
+  renderSheet(`
+    <div class="sheet-head">
+      <h2>رقم مبيعات ${monthLabel(month)}</h2>
+      <button class="icon-btn" data-act="close-sheet" aria-label="اقفل">✕</button>
+    </div>
+    <div class="sheet-body">
+      <div class="muted small">لو مبيعات الشهر مش كلها متسجلة في التطبيق (عقود قديمة)، حدد الرقم اللي نسبة الشهر بتتحسب منه. اختار: <strong>إجمالي مبيعات الشهر</strong>، ولا <strong>النسبة على طول</strong>.</div>
+      ${figureEditorHTML(month)}
+      <div class="muted small">عقود التطبيق في ${monthShort(month)}: ${egp(mi.appSales)} · النسبة الحالية: <strong>${mi.rate}%</strong></div>
+    </div>`);
+  bindFigureEditor(sheetRoot, month, null);
+}
+
 function contractSheet(id) {
   const c = id ? data.contracts.find((x) => x.id === id) : null;
   const today = todayISO();
@@ -439,6 +590,13 @@ function contractSheet(id) {
       </div>
 
       <div class="field">
+        <span>نسبة شهر البيع</span>
+        <div class="rate-info" id="f-rate-info"></div>
+        <button type="button" class="linkbtn small" id="f-fig-toggle"></button>
+        <div id="f-fig-wrap" class="hidden"></div>
+      </div>
+
+      <div class="field">
         <span>سيشنات خلصت قبل كده (اختياري)</span>
         <div class="row gap">
           <input name="back" type="number" inputmode="numeric" min="0" placeholder="0" class="grow">
@@ -471,6 +629,46 @@ function contractSheet(id) {
   fDate.addEventListener('change', syncExpiry);
   fSess.addEventListener('input', syncExpiry);
   fExp.addEventListener('change', () => { expTouched = true; });
+
+  /* نسبة شهر البيع + تحديد رقم الشهر من جوه الفورم */
+  const fRate = document.getElementById('f-rate-info');
+  const fFigToggle = document.getElementById('f-fig-toggle');
+  const fFigWrap = document.getElementById('f-fig-wrap');
+
+  const paintRate = () => {
+    const month = monthKey(fDate.value || today);
+    const mi = monthRateFor(data, month);
+    const v = Number(fValue.value) || 0;
+    const s = Math.max(0, Math.round(Number(fSess.value) || 0));
+    const calc = computeContract({ value: v, sessions: s, sessionDates: [] }, mi.rate);
+    let src = '';
+    if (mi.source === 'sales') src = `محسوبة من إجمالي ${money(mi.value)} ج.م اللي كتبته لشهر ${monthShort(month)}`;
+    else if (mi.source === 'rate') src = `حددتها بنفسك لشهر ${monthShort(month)}`;
+    else src = `محسوبة من عقود ${monthShort(month)} في التطبيق (${money(mi.appSales)} ج.م)`;
+    fRate.innerHTML = `
+      <div class="rate-big ${mi.rate ? '' : 'zero'}">نسبة ${monthLabel(month)}: <strong>${mi.rate}%</strong></div>
+      <div class="muted small">${src}</div>
+      <div class="muted small">عمولة العقد: <strong>${money(calc.total)}</strong> ج.م · بيع ${money(calc.sale)} · سيشنات ${money(calc.pool)} (${money(calc.perSession)} للسيشن)</div>
+      ${mi.rate === 0 ? `<div class="rate-warn small">شهر ${monthShort(month)} لسه من غير نسبة، فالعقد هيطلع عمولته صفر. لو مبيعاته مش كلها متسجلة هنا، حدد رقم الشهر.</div>` : ''}`;
+    fFigToggle.textContent = data.monthFigures[month] ? 'تعديل رقم الشهر' : 'حدد رقم الشهر (لو مبيعاته مش كلها في التطبيق)';
+  };
+
+  const buildFigEditor = () => {
+    const month = monthKey(fDate.value || today);
+    fFigWrap.innerHTML = figureEditorHTML(month);
+    bindFigureEditor(fFigWrap, month, () => { paintRate(); buildFigEditor(); });
+  };
+
+  fFigToggle.addEventListener('click', () => {
+    const hide = !fFigWrap.classList.contains('hidden');
+    fFigWrap.classList.toggle('hidden', hide);
+    if (!hide) buildFigEditor();
+  });
+
+  fDate.addEventListener('change', () => { paintRate(); if (!fFigWrap.classList.contains('hidden')) buildFigEditor(); });
+  fValue.addEventListener('input', paintRate);
+  fSess.addEventListener('input', paintRate);
+  paintRate();
 
   form.querySelectorAll('[data-act="pick-pkg"]').forEach((b) => {
     b.addEventListener('click', () => {
@@ -701,6 +899,7 @@ function doImport(text, mode) {
     const ids = new Set(data.contracts.map((c) => c.id));
     for (const c of incoming.contracts) if (!ids.has(c.id)) data.contracts.push(c);
     Object.assign(data.received, incoming.received);
+    Object.assign(data.monthFigures, incoming.monthFigures);
     data.contracts.sort((a, b) => (a.saleDate < b.saleDate ? -1 : 1));
   }
   save(); closeSheet(); render();
@@ -734,6 +933,7 @@ document.addEventListener('click', (e) => {
   if (act === 'month-now') { ui.month = monthKey(todayISO()); render(); return; }
 
   if (act === 'new-contract') { contractSheet(null); return; }
+  if (act === 'month-figure') { monthFigureSheet(t.dataset.month); return; }
   if (act === 'edit-contract') { contractSheet(t.dataset.id); return; }
   if (act === 'back-entry') { backEntrySheet(t.dataset.id); return; }
   if (act === 'close-sheet') { closeSheet(); return; }
