@@ -3,7 +3,7 @@ import {
   monthKey, monthAdd, monthLabel, monthShort, fmtDate, todayISO, addDaysISO,
   daysInMonth, round2, defaultSettings, DEFAULT_LADDER, AR_MONTHS, payoutDateFor,
   monthRateFor, rateFor, computeContract, saleReceivedFor,
-} from './logic.js';
+} from './logic.js?v=9';
 
 /* ---------- التخزين ---------- */
 const KEY = 'commission.v1';
