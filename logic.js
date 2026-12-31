@@ -148,6 +148,8 @@ export function normalizeData(raw) {
       sessionDates: (Array.isArray(c.sessionDates) ? c.sessionDates : [])
         .filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(String(x)))
         .sort(),
+      // علم عمولة البيع: true/false لو المستخدم حدده بنفسه، وundefined معناها «حسب القاعدة» (شهر فات = مقبوضة)
+      saleReceived: c.saleReceived === true ? true : (c.saleReceived === false ? false : undefined),
       createdAt: c.createdAt || new Date().toISOString(),
     }));
 
@@ -233,6 +235,15 @@ export function salesByMonth(contracts) {
   return out;
 }
 
+// عمولة البيع لعقد اتباع في شهر فات: المستخدم قبضها خلاص مع قبض الشهر اللي بعده،
+// فمش بنحسبها مستحقة تاني. لو هو قال إنها لسه ماوصلتش (saleReceived === false) بنرجعها مستحقة.
+export function saleReceivedFor(c, currentMonth = monthKey(todayISO())) {
+  if (!c) return false;
+  if (c.saleReceived === true || c.saleReceived === false) return c.saleReceived;
+  const sm = monthKey(c.saleDate);
+  return !!sm && sm < String(currentMonth || '');
+}
+
 export function computeContract(c, rate, payDay = DEFAULT_PAY_DAY) {
   const sessions = Number(c.sessions || 0);
   const value = Number(c.value || 0);
@@ -267,8 +278,9 @@ export function computeContract(c, rate, payDay = DEFAULT_PAY_DAY) {
 }
 
 // الموديل الكامل: عقود محسوبة، ملخص كل شهر، وبنود القبض
-export function buildModel(data) {
+export function buildModel(data, now = new Date()) {
   const d = normalizeData(data);
+  const currentMonth = monthKey(todayISO(now));
   const sales = salesByMonth(d.contracts);
 
   // الشهور اللي ليها نسبة: اللي فيها عقود + اللي المستخدم حددلها رقم بنفسه
@@ -287,9 +299,13 @@ export function buildModel(data) {
   const contracts = d.contracts.map((c) => {
     const saleMonth = monthKey(c.saleDate);
     const mi = monthInfo[saleMonth] || monthRateFor(d, saleMonth);
+    const saleReceivedAuto = typeof c.saleReceived !== 'boolean' && !!saleMonth && saleMonth < currentMonth;
     return {
       ...computeContract(c, mi.rate, d.settings.payDay),
       saleMonth,
+      saleReceived: saleReceivedFor(c, currentMonth),
+      saleReceivedAuto,
+      salePaidOn: payoutDateFor(saleMonth, d.settings.payDay),
       rateFrom: { source: mi.source, value: mi.value, appSales: mi.appSales, basis: mi.basis },
     };
   });
@@ -311,6 +327,7 @@ export function buildModel(data) {
       saleCommission: 0,
       sessionCommission: 0,
       total: 0,
+      saleAllReceived: false,
       sold: [],
       sessions: [],
     };
@@ -320,7 +337,10 @@ export function buildModel(data) {
     const ms = months[c.saleMonth];
     if (ms) {
       ms.saleCommission = round2(ms.saleCommission + c.sale);
-      ms.sold.push({ id: c.id, client: c.client, value: c.value, sessions: c.sessions, amount: c.sale });
+      ms.sold.push({
+        id: c.id, client: c.client, value: c.value, sessions: c.sessions,
+        amount: c.sale, received: c.saleReceived, autoReceived: c.saleReceivedAuto,
+      });
     }
     for (const m of c.months) {
       const mm = months[m.month];
@@ -334,6 +354,7 @@ export function buildModel(data) {
   }
   for (const k of Object.keys(months)) {
     months[k].total = round2(months[k].saleCommission + months[k].sessionCommission);
+    months[k].saleAllReceived = months[k].sold.length > 0 && months[k].sold.every((s) => s.received);
   }
 
   const payouts = [];
@@ -342,7 +363,9 @@ export function buildModel(data) {
       payouts.push({
         key: `sale:${c.id}`, kind: 'sale', contractId: c.id, client: c.client,
         month: c.saleMonth, amount: c.sale, paidOn: payoutDateFor(c.saleMonth, d.settings.payDay),
-        label: 'عمولة البيع (40%)', received: !!d.received[`sale:${c.id}`],
+        label: 'عمولة البيع (40%)',
+        received: c.saleReceived || !!d.received[`sale:${c.id}`],
+        saleAutoReceived: c.saleReceivedAuto,
       });
     }
     for (const m of c.months) {
@@ -368,6 +391,8 @@ export function buildModel(data) {
 
   const due = round2(payouts.filter((p) => !p.received).reduce((s, p) => s + p.amount, 0));
   const got = round2(payouts.filter((p) => p.received).reduce((s, p) => s + p.amount, 0));
+  const dueSale = round2(payouts.filter((p) => p.kind === 'sale' && !p.received).reduce((s, p) => s + p.amount, 0));
+  const dueSess = round2(payouts.filter((p) => p.kind === 'sess' && !p.received).reduce((s, p) => s + p.amount, 0));
 
   return {
     data: d,
@@ -381,6 +406,8 @@ export function buildModel(data) {
     payoutGroups,
     due,
     got,
+    dueSale,
+    dueSess,
   };
 }
 
