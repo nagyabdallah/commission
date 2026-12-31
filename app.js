@@ -38,13 +38,14 @@ function egp(n) { return `<span class="num">${money(n)}</span> ج.م`; }
 // تفصيلة سطر القبض: لو العميل ليه بيع وسيشنات، بنقسم المبلغ بينهم جوه نفس السطر
 function splitText(r) {
   const bits = [];
+  const gotTag = (on) => (on ? ' <span class="got-tag">اتقبضت</span>' : '');
   if (r.sale > 0 && r.sess > 0) {
-    bits.push(`بيع ${egp(r.sale)}`);
-    bits.push(`${r.count} سيشن ${egp(r.sess)}`);
+    bits.push(`بيع ${egp(r.sale)}${gotTag(r.saleReceived)}`);
+    bits.push(`${r.count} سيشن ${egp(r.sess)}${gotTag(r.sessReceived)}`);
   } else if (r.sale > 0) {
-    bits.push('عمولة البيع (40%)');
+    bits.push(`عمولة البيع (40%)${gotTag(r.saleReceived)}`);
   } else if (r.sess > 0) {
-    bits.push(`${r.count} سيشن${r.month ? ` في ${monthShort(r.month)}` : ''}`);
+    bits.push(`${r.count} سيشن${r.month ? ` في ${monthShort(r.month)}` : ''}${gotTag(r.sessReceived)}`);
   }
   if (r.rateText && r.sess > 0) bits.push(r.rateText);
   const parts = bits.map((b) => `<span class="pbit">${b}</span>`);
