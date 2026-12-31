@@ -2,7 +2,7 @@ import {
   buildModel, normalizeData, emptyData, simulate, nextTier, collapsePayoutsByClient,
   monthKey, monthAdd, monthLabel, monthShort, fmtDate, todayISO, addDaysISO,
   daysInMonth, round2, defaultSettings, DEFAULT_LADDER, AR_MONTHS, payoutDateFor,
-  monthRateFor, rateFor, computeContract,
+  monthRateFor, rateFor, computeContract, saleReceivedFor,
 } from './logic.js';
 
 /* ---------- التخزين ---------- */
@@ -139,6 +139,7 @@ function viewMonth(m) {
     <div class="mini">
       <div class="mini-label">عمولة البيع 40%</div>
       <div class="mini-value">${egp(mo.saleCommission)}</div>
+      ${mo.saleAllReceived ? '<div class="mini-sub">اتقبضت خلاص ✓</div>' : ''}
     </div>
     <div class="mini">
       <div class="mini-label">عمولة السيشنات 60%</div>
@@ -274,12 +275,21 @@ function contractCard(c) {
       <span>العمولة الكلية</span><span class="strong">${egp(c.total)}</span>
     </div>
     <div class="row between small">
-      <span>على البيع (40%)</span><span>${egp(c.sale)}</span>
+      <span>على البيع (40%)${c.saleReceived ? ' · اتقبضت ✓' : ''}</span><span>${egp(c.sale)}</span>
     </div>
     <div class="row between small">
       <span>على السيشنات (60%)</span><span>${egp(c.pool)} · ${egp(round2(c.perSession))} للسيشن</span>
     </div>
     <div class="muted small">سيشنات العقد بتتحسب بنسبة شهر البيع (${monthShort(c.saleMonth)} ${c.rate}%) حتى لو اتعملت في شهر تاني، وبتتقبض مع الشهر اللي اتعملت فيه.</div>
+
+    ${c.sale > 0 ? `
+    <div class="sale-state ${c.saleReceived ? 'on' : 'off'}">
+      <div class="row between">
+        <div class="grow small">${c.saleReceived ? 'عمولة البيع محسوبة مقبوضة' : 'عمولة البيع لسه مستحقة'}${c.salePaidOn ? ` · قبضها ${fmtDate(c.salePaidOn)}` : ''}</div>
+        <button class="linkbtn small" data-act="toggle-sale-received" data-id="${c.id}">${c.saleReceived ? 'لسه مقبضتهاش' : 'اعتبرها اتقبضت'}</button>
+      </div>
+      ${c.saleReceivedAuto ? '<div class="muted small">شهر البيع فات، فالتطبيق بيعتبرها مقبوضة ومش بيحسبها في المستحق. لو لسه مقبضتهاش اضغط الزرار.</div>' : ''}
+    </div>` : ''}
 
     ${c.expiry ? `<div class="muted small">ينتهي ${fmtDate(c.expiry)}</div>` : ''}
     ${c.note ? `<div class="note small">${esc(c.note)}</div>` : ''}
@@ -341,6 +351,7 @@ function viewPayouts(m) {
     <div class="mini accent">
       <div class="mini-label">مستحق ليك</div>
       <div class="mini-value">${egp(m.due)}</div>
+      <div class="mini-sub">سيشنات ${money(m.dueSess)}${m.dueSale > 0 ? ` · بيع ${money(m.dueSale)}` : ''}</div>
     </div>
     <div class="mini">
       <div class="mini-label">اتقبض خلاص</div>
@@ -349,7 +360,7 @@ function viewPayouts(m) {
   </section>
   <div class="muted small pad">علّم على «✓» أول ما تستلم المبلغ.</div>
   ${body}
-  <div class="foot-note">كل عمولة شهر (البيع والسيشنات) بتتقبض يوم ${data.settings.payDay} من الشهر اللي بعده. سيشنات العقد اللي اتعملت في شهر تاني بتتحسب بنسبة شهر البيع، وبتدخل قبض الشهر اللي اتعملت فيه.</div>`;
+  <div class="foot-note">كل عمولة شهر (البيع والسيشنات) بتتقبض يوم ${data.settings.payDay} من الشهر اللي بعده. سيشنات العقد اللي اتعملت في شهر تاني بتتحسب بنسبة شهر البيع، وبتدخل قبض الشهر اللي اتعملت فيه. وعمولة بيع عقد شهره فات بتبقى مقبوضة خلاص ومش بتنزل مستحقة — تقدر تغيّرها من جوه العقد.</div>`;
 }
 
 /* ---------- تبويب المحاكي ---------- */
@@ -649,6 +660,7 @@ function contractSheet(id) {
       <div class="rate-big ${mi.rate ? '' : 'zero'}">نسبة ${monthLabel(month)}: <strong>${mi.rate}%</strong></div>
       <div class="muted small">${src}</div>
       <div class="muted small">عمولة العقد: <strong>${money(calc.total)}</strong> ج.م · بيع ${money(calc.sale)} · سيشنات ${money(calc.pool)} (${money(calc.perSession)} للسيشن)</div>
+      ${month < monthKey(today) ? '<div class="muted small">شهر البيع فات، فعمولة البيع (40%) بتتحسب مقبوضة خلاص، والقبض بيحسب السيشنات بس.</div>' : ''}
       ${mi.rate === 0 ? `<div class="rate-warn small">شهر ${monthShort(month)} لسه من غير نسبة، فالعقد هيطلع عمولته صفر. لو مبيعاته مش كلها متسجلة هنا، حدد رقم الشهر.</div>` : ''}`;
     fFigToggle.textContent = data.monthFigures[month] ? 'تعديل رقم الشهر' : 'حدد رقم الشهر (لو مبيعاته مش كلها في التطبيق)';
   };
@@ -985,11 +997,31 @@ document.addEventListener('click', (e) => {
   if (act === 'toggle-received') {
     const keys = t.dataset.keys ? t.dataset.keys.split('|').filter(Boolean) : [t.dataset.key].filter(Boolean);
     if (!keys.length) return;
-    const allOn = keys.every((k) => data.received[k]);
+    const cur = monthKey(todayISO());
+    const contractOf = (k) => (k.startsWith('sale:') ? data.contracts.find((x) => x.id === k.slice(5)) : null);
+    const isOn = (k) => {
+      const c = contractOf(k);
+      return c ? saleReceivedFor(c, cur) : !!data.received[k];
+    };
+    const allOn = keys.every(isOn);
     for (const k of keys) {
-      if (allOn) delete data.received[k]; else data.received[k] = true;
+      const c = contractOf(k);
+      if (c) { c.saleReceived = !allOn; delete data.received[k]; }
+      else if (allOn) delete data.received[k];
+      else data.received[k] = true;
     }
     save(); render(); return;
+  }
+
+  if (act === 'toggle-sale-received') {
+    const c = data.contracts.find((x) => x.id === t.dataset.id);
+    if (!c) return;
+    const wasOn = saleReceivedFor(c, monthKey(todayISO()));
+    c.saleReceived = !wasOn;
+    delete data.received[`sale:${c.id}`];
+    save(); render();
+    toast(wasOn ? 'عمولة البيع رجعت مستحقة' : 'عمولة البيع بقت مقبوضة');
+    return;
   }
 
   if (act === 'sim-add') {
