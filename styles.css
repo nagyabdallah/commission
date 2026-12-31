@@ -183,6 +183,7 @@ main#view{
 .payout-line .pdetail{padding-inline-start:36px;line-height:1.7;margin-top:2px}
 .payout-line .pbit{white-space:nowrap;display:inline-block}
 .payout-line .psep{color:var(--muted);margin:0 4px;opacity:.7}
+.payout-line .got-tag{color:var(--good);font-size:11.5px;font-weight:600}
 .pad{padding:0 4px 4px}
 
 /* المحاكي */
