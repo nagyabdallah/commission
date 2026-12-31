@@ -420,7 +420,7 @@ export function collapsePayoutsByClient(lines) {
     const name = String(p.client || '').trim() || 'بدون اسم';
     let row = byClient.get(name);
     if (!row) {
-      row = { client: name, keys: [], sale: 0, sess: 0, count: 0, amount: 0, due: 0, month: '', received: true, rates: [] };
+      row = { client: name, keys: [], sale: 0, sess: 0, count: 0, amount: 0, due: 0, month: '', received: true, rates: [], saleReceived: undefined, sessReceived: undefined };
       byClient.set(name, row);
       order.push(name);
     }
@@ -428,8 +428,10 @@ export function collapsePayoutsByClient(lines) {
     row.amount = round2(row.amount + Number(p.amount || 0));
     if (p.kind === 'sale') {
       row.sale = round2(row.sale + Number(p.amount || 0));
+      row.saleReceived = row.saleReceived === undefined ? !!p.received : (row.saleReceived && !!p.received);
     } else {
       row.sess = round2(row.sess + Number(p.amount || 0));
+      row.sessReceived = row.sessReceived === undefined ? !!p.received : (row.sessReceived && !!p.received);
       row.count += Number(p.count || 0);
       if (!row.month) row.month = p.month || '';
       if (p.rate != null && p.saleMonth) row.rates.push({ rate: Number(p.rate), month: p.saleMonth });
